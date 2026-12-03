@@ -6,6 +6,30 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
+        <RouterLink
+          v-if="meta.key === 'safety'"
+          class="btn"
+          data-testid="safety-board-link"
+          to="/safety/board"
+        >
+          打开整改责任看板
+        </RouterLink>
+        <RouterLink
+          v-if="meta.key === 'deviation'"
+          class="btn"
+          data-testid="deviation-checklist-link"
+          to="/deviation/board"
+        >
+          核对两区整改进度
+        </RouterLink>
+        <RouterLink
+          v-if="meta.key === 'deviation'"
+          class="btn"
+          data-testid="deviation-lookup-link"
+          to="/deviation/D31/lookup"
+        >
+          按单号查回执
+        </RouterLink>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate">
           登记{{ meta.entity }}
         </button>
@@ -48,10 +72,19 @@
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
           <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
-          <td>{{ row.status }}</td>
+          <td>
+            {{ row.status }}
+            <small
+              v-if="meta.key === 'deviation' && row['本轮收齐'] !== undefined"
+              class="legend-item"
+              :data-testid="`row-collected-${row.id}`"
+            >
+              {{ row['本轮收齐'] === true ? '两区收齐' : '未收齐' }}
+            </small>
+          </td>
           <td class="row-actions">
             <button
-              v-for="action in meta.actions"
+              v-for="action in actionsOf(row)"
               :key="action"
               class="link"
               type="button"
@@ -60,6 +93,30 @@
             >
               {{ action }}
             </button>
+            <RouterLink
+              v-if="meta.key === 'deviation'"
+              class="link"
+              :to="`/deviation/${String(row['偏差编号'] ?? row.id)}/checklist?entryId=${row.id}`"
+              :data-testid="`row-checklist-${row.id}`"
+            >
+              整改清单
+            </RouterLink>
+            <RouterLink
+              v-if="meta.key === 'deviation'"
+              class="link"
+              :to="`/deviation/${String(row['偏差编号'] ?? row.id)}/lookup`"
+              :data-testid="`row-lookup-${row.id}`"
+            >
+              按单号查回执
+            </RouterLink>
+            <RouterLink
+              v-if="meta.key === 'safety'"
+              class="link"
+              to="/safety/board"
+              :data-testid="`row-board-${row.id}`"
+            >
+              去看板办理
+            </RouterLink>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -100,6 +157,8 @@ import {
   createEntry,
   downloadEntries,
   listEntries,
+  loadDeviationBoard,
+  mergeDuplicateDeviation,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
@@ -115,6 +174,8 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+// 偏差记录把整改清单的"本轮收齐"一并挂到列表行上，方便直接在偏差页核对两区。
+const collectedByNumber = ref<Record<string, boolean>>({})
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -129,6 +190,15 @@ const statusSummary = computed(() =>
     count: rows.value.filter((row) => String(row.status) === status).length,
   })),
 )
+
+function actionsOf(row: EntryRow): string[] {
+  if (meta.key === 'deviation') {
+    return row['合并状态'] === '重复登记'
+      ? ['合并重复偏差', '提交确认', '撤回记录']
+      : ['偏差确认', '提交确认', '撤回记录', '合并重复偏差']
+  }
+  return meta.actions
+}
 
 function resetFilters() {
   filters.value = {}
@@ -168,6 +238,17 @@ async function submitCreate() {
 async function runAction(action: string, row: EntryRow) {
   errorMessage.value = ''
   try {
+    if (meta.key === 'deviation' && action === '合并重复偏差') {
+      const duplicate = window.prompt('请输入要合并的重复偏差单号（如 D312）')
+      if (!duplicate) return
+      const result = await mergeDuplicateDeviation(
+        String(row['偏差编号'] ?? row.id),
+        duplicate.trim(),
+      )
+      if (!result.ok) throw new Error(result.message)
+      await reload()
+      return
+    }
     const result = await applyAction(meta.key, Number(row.id), action)
     if (!result.ok) throw new Error(result.message)
     await reload()
@@ -181,9 +262,22 @@ async function reload() {
   const current = ++requestNumber
   errorMessage.value = ''
   try {
-    const payload = await listEntries(meta.key, filters.value)
+    const [payload, board] = await Promise.all([
+      listEntries(meta.key, filters.value),
+      meta.key === 'deviation' ? loadDeviationBoard() : Promise.resolve(null),
+    ])
     if (current !== requestNumber) return
-    rows.value = payload.items
+    if (board) {
+      collectedByNumber.value = Object.fromEntries(
+        board.items.map((item) => [item.偏差编号, item.本轮收齐]),
+      )
+      rows.value = payload.items.map((row) => ({
+        ...row,
+        本轮收齐: collectedByNumber.value[String(row['偏差编号'] ?? row.id)] === true,
+      }))
+    } else {
+      rows.value = payload.items
+    }
     total.value = payload.total
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'

@@ -27,10 +27,19 @@ def list_entries(
     request: Request,
     keyword: str | None = Query(default=None),
     status: str | None = Query(default=None),
+    region: str | None = Query(default=None),
+    pending_only: bool = Query(default=False),
     page: int = Query(default=1, ge=1),
     size: int = Query(default=20, ge=1, le=200),
 ) -> PageResult[dict]:
     service = require_service(module)
+    if region or pending_only:
+        # 整改看板的分区/待办筛选也支持从通用列表接口传入，便于前端直接复用。
+        if not hasattr(service, "board"):
+            raise HTTPException(status_code=400, detail=f"模块 {module} 不支持按区域筛选")
+        board = service.board(region=region, pending_only=pending_only)
+        items = board["items"]
+        return PageResult(items=items, total=len(items), page=1, size=len(items))
     filters = {
         key: value.strip()
         for key, value in request.query_params.items()
@@ -94,5 +103,6 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(
+        entry_id, payload.action.strip(), payload.values)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

@@ -27,5 +27,6 @@ class EntryPayload(BaseModel):
 
 
 class ActionPayload(BaseModel):
-    action: str
+    action: str = ""
+    values: dict[str, Any] = Field(default_factory=dict)
     remark: str | None = None

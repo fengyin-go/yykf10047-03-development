@@ -1,9 +1,14 @@
 """模块服务基类：共享查询、登记、动作和统计骨架，业务差异留在各模块文件。"""
 from __future__ import annotations
 
+from contextvars import ContextVar
 from typing import Any
 
 from app.store import store
+
+# 当前动作附带的表单内容；钩子用它读取回执意见等业务输入，避免污染记录字段。
+ACTION_VALUES: ContextVar[dict[str, Any] | None] = ContextVar(
+    "module_action_values", default=None)
 
 
 class BaseModuleService:
@@ -48,6 +53,13 @@ class BaseModuleService:
         with store.edit(self.MODULE):
             return self._create_entry(values)
 
+    def add_entry(self, values: dict[str, Any]) -> dict[str, Any]:
+        """在当前事务里登记一条记录，供其他模块的领域钩子调用（不嵌套开写事务）。"""
+        entry, missing = self._create_entry(values)
+        if missing:
+            raise ValueError(f"缺少必填字段：{'、'.join(missing)}")
+        return entry
+
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
         missing = [
             field for field in self.REQUIRED_FIELDS
@@ -65,9 +77,18 @@ class BaseModuleService:
         self.after_create(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        values: dict[str, Any] | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
+        token = ACTION_VALUES.set(values or {})
+        try:
+            with store.edit(self.MODULE):
+                return self._run_action(entry_id, action)
+        finally:
+            ACTION_VALUES.reset(token)
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
@@ -84,11 +105,20 @@ class BaseModuleService:
             if any(row.get(field) == entry[field] and row['status'] == hold['source_status']
                    for row in store.rows(hold['source'])):
                 return None, hold['message']
+        # 沿用已确认/已撤回等既定语义：确认后不再挂待办，撤回记为异常。
         entry["status"] = target
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
         self.after_action(entry, action)
         return entry, f"{self.ENTITY}已{action}"
+
+    def item_snapshot(self, entry: dict[str, Any]) -> dict[str, Any]:
+        """单条记录的业务展示信息，供其他模块的看板读取。"""
+        return {
+            "id": entry.get("id"),
+            "status": entry.get("status"),
+            **{field: entry.get(field, "") for field in self.LIST_FIELDS},
+        }
 
     def domain_snapshot(self) -> dict[str, Any]:
         """返回本模块的状态统计与业务对象，供其他模块读取。"""

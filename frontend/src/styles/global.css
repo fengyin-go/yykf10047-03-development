@@ -251,3 +251,30 @@ h2 {
     max-height: 90dvh;
   }
 }
+/* ===== 整改责任看板与偏差整改清单 ===== */
+.board-group { margin-bottom: 18px; }
+.board-group-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; font-size: 16px; margin: 14px 0 8px; }
+.board-group-desc { font-size: 13px; color: var(--muted); font-weight: 400; }
+.region-chip {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dce9cc;
+  color: #163e32;
+  font-size: 12px;
+}
+.muted { color: var(--muted); font-size: 12px; }
+.create-field textarea {
+  width: 100%;
+  font: inherit;
+  border: 1px solid #9eafa4;
+  border-radius: 6px;
+  padding: 8px;
+  resize: vertical;
+}
+.merge-log { margin-top: 16px; background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
+.merge-log ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.stat-value[data-collected="true"] { color: #1c7c54; }
+.stat-value[data-collected="false"] { color: #b42318; }
+.region-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.region-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 13px; }

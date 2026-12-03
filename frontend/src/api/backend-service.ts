@@ -1,5 +1,11 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
+import type {
+  BoardResult,
+  ChecklistResult,
+  DeviationBoardResult,
+  LookupResult,
+} from '@/data/rectification'
 import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
 
 export { moduleMeta }
@@ -38,10 +44,61 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, string> = {},
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values }),
+  })
+  return await response.json()
+}
+
+/** 整改责任看板：按整改项展示待办，可由安全巡检视角或偏差视角读取。 */
+export async function loadRectificationBoard(
+  key: 'rectification' | 'safety' = 'rectification',
+  filters: { region?: string; status?: string; keyword?: string; actionable?: boolean } = {},
+): Promise<BoardResult> {
+  const query = new URLSearchParams()
+  if (filters.region) query.set('region', filters.region)
+  if (filters.status) query.set('status', filters.status)
+  if (filters.keyword) query.set('keyword', filters.keyword)
+  if (filters.actionable) query.set('actionable', 'true')
+  const response = await request(`/api/${key}/board?${query}`)
+  if (!response.ok) throw new Error('整改看板读取失败')
+  return await response.json()
+}
+
+/** 偏差页整改清单：两个区域各自对应的整改项与回执。 */
+export async function loadDeviationChecklist(entryId: number): Promise<ChecklistResult> {
+  const response = await request(`/api/deviation/${entryId}/checklist`)
+  if (!response.ok) throw new Error('偏差整改清单读取失败')
+  return await response.json()
+}
+
+/** 偏差页核对视图：每条偏差两区是否都已办妥。 */
+export async function loadDeviationBoard(): Promise<DeviationBoardResult> {
+  const response = await request('/api/deviation/rectification/board')
+  if (!response.ok) throw new Error('偏差整改核对视图读取失败')
+  return await response.json()
+}
+
+/** 凭原单号（含重复登记的旧号）查登记来源、合并去向与已有回执。 */
+export async function lookupDeviation(number: string): Promise<LookupResult> {
+  const query = new URLSearchParams({ number })
+  const response = await request(`/api/deviation/lookup?${query}`)
+  if (!response.ok) throw new Error(`偏差 ${number} 不存在或已归档`)
+  return await response.json()
+}
+
+/** 合并重复偏差：提交有效单号与重复单号，回执仍可凭旧号找回。 */
+export async function mergeDuplicateDeviation(
+  number: string,
+  duplicate: string,
+  extra: Record<string, string> = {},
+): Promise<ActionResult> {
+  const response = await request('/api/deviation/merges', {
+    method: 'POST',
+    body: JSON.stringify({ values: { 偏差编号: number, 重复单号: duplicate, ...extra } }),
   })
   return await response.json()
 }

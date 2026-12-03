@@ -10,11 +10,27 @@ import sqlite3
 from app.seed import SEED_ROWS
 
 
+class _Transaction:
+    """活跃写入事务：同一连接、按需加载各模块快照；提交时回写所有读过的模块。"""
+
+    def __init__(self, db):
+        self.db = db
+        self._cache: dict[str, list[dict]] = {}
+
+    def records(self, module):
+        # 同一事务内必须返回同一个列表对象，内存里的改动才能在提交时回写。
+        if module not in self._cache:
+            self._cache[module] = Store.read(self.db, module)
+        return self._cache[module]
+
+
 class Store:
     def __init__(self):
         self.path = Path(os.environ.get("WORKBENCH_DB", "runtime/workbench.sqlite3"))
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.active = ContextVar("workbench_transaction", default=None)
+        # 事务内复用同一连接，避免同一请求重复加锁；模块快照按需加载。
+        self._transaction: ContextVar[_Transaction | None] = ContextVar(
+            "workbench_transaction", default=None)
         with closing(self.connect()) as db, db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS modules (name TEXT PRIMARY KEY, records TEXT NOT NULL)"
@@ -31,19 +47,46 @@ class Store:
         return sqlite3.connect(self.path, timeout=10)
 
     @contextmanager
-    def edit(self, module):
+    def _write(self):
+        """开一个写事务；嵌套调用直接复用外层事务。"""
+        current = self._transaction.get()
+        if current is not None:
+            yield current
+            return
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            current = _Transaction(db)
+            token = self._transaction.set(current)
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield current
+                # 事务里读过的模块整体回写：跨模块钩子直接操作 rows() 也能落盘。
+                for name, records in current._cache.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(records, ensure_ascii=False), name),
+                    )
+                # 语句出错时 sqlite3 的上下文管理器不会自动回滚，显式回滚保证
+                # 中断的回执/确认不会留下半截写入，原事项可以重新恢复。
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
             finally:
-                self.active.reset(token)
+                self._transaction.reset(token)
+
+    @contextmanager
+    def edit(self, module):
+        """单模块写入；已在写入事务中时复用该事务与快照。"""
+        with self._write() as current:
+            yield current.records(module)
+
+    @contextmanager
+    def transaction(self, *modules):
+        """跨模块写入：同时持有多个模块的快照，嵌套调用复用外层事务。"""
+        with self._write() as current:
+            for module in modules:
+                current.records(module)
+            yield current
 
     @staticmethod
     def read(db, module):
@@ -56,10 +99,9 @@ class Store:
         return sorted(SEED_ROWS)
 
     def rows(self, module):
-        active = self.active.get()
-        if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+        current = self._transaction.get()
+        if current is not None:
+            return current.records(module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 

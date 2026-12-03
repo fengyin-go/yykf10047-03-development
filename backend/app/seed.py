@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.seed_d31 import D31_ROWS
+
 SEED_ROWS: dict[str, list[dict[str, Any]]] = {
     "project": [{'id': 1,
   'status': '草稿',
@@ -544,6 +546,9 @@ SEED_ROWS: dict[str, list[dict[str, Any]]] = {
   '整改期限': '2026-09-03',
   '负责人': '安全巡检样例3',
   '附注': '安全巡检样例3'}],
+    "rectification": [],
+    "rectification_receipt": [],
+    "deviation_merge": [],
     "reference": [{'id': 1,
   'status': '草稿',
   'pending': True,
@@ -604,4 +609,9 @@ SEED_ROWS: dict[str, list[dict[str, Any]]] = {
   '评审结果': '同行评审样例3',
   '负责人': '同行评审样例3',
   '附注': '同行评审样例3'}]
+
 }
+SEED_ROWS["deviation"] = D31_ROWS["deviation"]
+SEED_ROWS["rectification"] = D31_ROWS["rectification"]
+SEED_ROWS["rectification_receipt"] = D31_ROWS["rectification_receipt"]
+SEED_ROWS["deviation_merge"] = D31_ROWS["deviation_merge"]
